@@ -46,6 +46,49 @@ Fetch one more row than you intend to return. If it comes back, there's another 
 
 Cursors are base64url-encoded JSON. They are opaque, not encrypted — don't put secrets in the sort key.
 
+### v0.2 helpers
+
+- **Seek-predicate builder** — generate the seek `WHERE` and matching `ORDER BY`
+  from a typed composite key, with per-column `ASC`/`DESC` and dialect-aware
+  placeholders (`?` for `database/sql`, `$N` for `pgx`):
+
+  ```go
+  seek := cursor.NewSeekKey(
+      cursor.Column{Name: "created_at", Dir: cursor.Asc},
+      cursor.Column{Name: "id", Dir: cursor.Asc},
+  )
+  pred, nextArg := seek.Predicate(cursor.Dollar, false, 1)
+  // pred  -> "(created_at > $1) OR (created_at = $2 AND id > $3)"
+  // order -> seek.OrderBy(false) == "created_at ASC, id ASC"
+  // args  -> seek.Args(lastCreatedAt, lastID)  // expands to ($1,$2,$3) values
+  ```
+
+- **HMAC-signed cursors** — sign tokens so they can't be forged or probed; a
+  tampered token decodes to `ErrTampered`:
+
+  ```go
+  codec := cursor.NewSignedCodec(secretKey)
+  tok, _ := codec.Encode(k)
+  err := codec.Decode(tok, &k) // ErrTampered if altered
+  ```
+
+- **`net/http` param helper** — parse and clamp `?cursor=&limit=`:
+
+  ```go
+  p := cursor.ParseParams(r, cursor.LimitConfig{Default: 20, Max: 100})
+  // p.Cursor, p.Limit (clamped to [1, Max])
+  ```
+
+- **GraphQL Relay adapter** — build spec-compliant `edges` + `pageInfo`:
+
+  ```go
+  conn := cursor.Connect(items, func(u User) string { return enc(u) }, hasNext, hasPrev)
+  // conn.Edges, conn.PageInfo.{StartCursor,EndCursor,HasNextPage,HasPreviousPage}
+  ```
+
+See `example_postgres_test.go` for an end-to-end REST endpoint paginating a
+`(created_at, id)`-sorted table with the seek builder.
+
 ## Install
 
 ```sh
